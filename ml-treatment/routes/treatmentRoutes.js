@@ -1,285 +1,131 @@
 // ml-treatment/routes/treatmentRoutes.js
+// توقع نوع المعالجة (نص + صورة اختيارية). إدارة التدريب بـ /api/admin/ml (أدمن فقط).
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const sharp = require('sharp');
-const path = require('path');
-const fs = require('fs');
 const verifyToken = require('../../Middlewares/verifyToken');
 const BrainService = require('../services/brainService');
-const TreatmentDataService = require('../services/dataService');
+const ImageService = require('../services/imageService');
+const Treatment = require('../../models/Treatment');
 
-// ============================================================
-// 📁 إعداد Multer لاستقبال الصور
-// ============================================================
-
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const uploadDir = path.join(__dirname, '../../uploads');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
-        }
-        cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-        cb(null, Date.now() + '-' + file.originalname);
+// الصورة تُعالج بالذاكرة (بدون ملفات مؤقتة على القرص)، صور فقط، حد 5 ميجا
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        if (/^image\/(jpeg|png|webp)$/.test(file.mimetype || '')) cb(null, true);
+        else cb(new Error('INVALID_IMAGE_TYPE'), false);
     }
 });
 
-const upload = multer({ 
-    storage: storage,
-    limits: { fileSize: 5 * 1024 * 1024 } // 5MB
-});
-
-// ============================================================
-// 🔮 التنبؤ بنوع المعالجة (نص فقط)
-// ============================================================
-
-router.post('/predict', verifyToken, async (req, res) => {
-    try {
-        const { age, gender, pain_severity, pain_time, tooth_location, 
-                is_pregnant, previous_treatment, takes_medication, medication_type } = req.body;
-
-        if (!age || !gender || !pain_severity || !pain_time || !tooth_location) {
-            return res.status(400).json({
-                status: 'error',
-                message: 'الرجاء إدخال جميع البيانات المطلوبة'
-            });
-        }
-
-        if (!BrainService.isTrained) {
-            const loaded = BrainService.loadModel();
-            if (!loaded) {
-                return res.status(500).json({
-                    status: 'error',
-                    message: 'النموذج غير مدرب. يرجى تشغيل التدريب أولاً.'
-                });
-            }
-        }
-
-        const features = [
-            parseFloat(age) || 25,
-            gender === 'female' ? 0 : 1,
-            parseFloat(pain_severity) || 5,
-            parseFloat(pain_time) || 3,
-            parseFloat(tooth_location) || 20,
-            is_pregnant ? 1 : 0,
-            previous_treatment ? 1 : 0,
-            takes_medication ? 1 : 0,
-            parseFloat(medication_type) || 0
-        ];
-
-        const result = BrainService.predict(features);
-
-        const Treatment = require('../../models/Treatment');
-        let treatmentName = null;
-        if (result.case_type && result.case_type !== 'unknown') {
-            const treatment = await Treatment.findById(result.case_type);
-            if (treatment) treatmentName = treatment.case_type;
-        }
-
-        res.status(200).json({
-            status: 'success',
-            message: 'تم التنبؤ بنوع المعالجة بنجاح',
-            data: {
-                case_type_id: result.case_type,
-                case_type_name: treatmentName || 'غير معروف',
-                probability: (result.probability * 100).toFixed(2) + '%',
-                image_used: false,
-                all_probabilities: result.all_probabilities.map(p => (p * 100).toFixed(2) + '%')
-            }
-        });
-
-    } catch (error) {
-        console.error('❌ Prediction error:', error.message);
-        res.status(500).json({
+const uploadOptionalImage = (req, res, next) => {
+    upload.single('image')(req, res, (err) => {
+        if (!err) return next();
+        return res.status(400).json({
             status: 'error',
-            message: 'حدث خطأ أثناء التنبؤ: ' + error.message
+            message: err.code === 'LIMIT_FILE_SIZE' ? 'حجم الصورة يتجاوز 5 ميجا' : 'نوع الملف غير مدعوم، المسموح: jpg, png, webp'
         });
-    }
-});
+    });
+};
 
-// ============================================================
-// 🖼️ التنبؤ مع صورة (ملتيبارت)
-// ============================================================
-
-router.post('/predict-with-image', verifyToken, upload.single('image'), async (req, res) => {
+async function predictHandler(req, res) {
     try {
-        const { age, gender, pain_severity, pain_time, tooth_location, 
-                is_pregnant, previous_treatment, takes_medication, medication_type } = req.body;
+        const b = req.body || {};
 
-        // التحقق من البيانات المطلوبة
-        if (!age || !gender || !pain_severity || !pain_time || !tooth_location) {
-            // حذف الملف المؤقت إذا وجد
-            if (req.file && fs.existsSync(req.file.path)) {
-                fs.unlinkSync(req.file.path);
-            }
-            return res.status(400).json({
+        if (!b.age || !b.gender || !b.pain_severity || !b.pain_time || !b.tooth_location) {
+            return res.status(400).json({ status: 'error', message: 'الرجاء إدخال جميع البيانات المطلوبة' });
+        }
+
+        if (!BrainService.isTrained) {
+            return res.status(503).json({
                 status: 'error',
-                message: 'الرجاء إدخال جميع البيانات المطلوبة'
+                message: 'الموديل غير مدرّب بعد. يرجى تدريبه من لوحة الأدمن.'
             });
         }
 
-        // تحميل النموذج
-        if (!BrainService.isTrained) {
-            const loaded = BrainService.loadModel();
-            if (!loaded) {
-                if (req.file && fs.existsSync(req.file.path)) {
-                    fs.unlinkSync(req.file.path);
-                }
-                return res.status(500).json({
-                    status: 'error',
-                    message: 'النموذج غير مدرب. يرجى تشغيل التدريب أولاً.'
-                });
-            }
-        }
-
-        // تجهيز الميزات النصية
-        const features = [
-            parseFloat(age) || 25,
-            gender === 'female' ? 0 : 1,
-            parseFloat(pain_severity) || 5,
-            parseFloat(pain_time) || 3,
-            parseFloat(tooth_location) || 20,
-            is_pregnant ? 1 : 0,
-            previous_treatment ? 1 : 0,
-            takes_medication ? 1 : 0,
-            parseFloat(medication_type) || 0
-        ];
-
-        // معالجة الصورة (إذا وجدت)
-        let imageFeatures = null;
+        let imageVec = null;
         if (req.file) {
             try {
-                const imageBuffer = await sharp(req.file.path)
-                    .resize(32, 32, { fit: 'cover' })
-                    .normalize()
-                    .toBuffer();
-                
-                // اختزال ميزات الصورة
-                imageFeatures = Array.from(imageBuffer).slice(0, 100);
-                
-                // حذف الملف المؤقت
-                if (fs.existsSync(req.file.path)) {
-                    fs.unlinkSync(req.file.path);
-                }
-                
-                console.log(`✅ Image processed: ${imageFeatures.length} features`);
-            } catch (error) {
-                console.error('❌ Image processing error:', error.message);
-                if (req.file && fs.existsSync(req.file.path)) {
-                    fs.unlinkSync(req.file.path);
-                }
+                imageVec = await ImageService.fromBuffer(req.file.buffer);
+            } catch (err) {
+                console.error('❌ Image processing error:', err.message);
             }
         }
 
-        // التنبؤ
-        const result = BrainService.predict(features, imageFeatures);
+        const r = BrainService.predict({
+            age: b.age,
+            gender: b.gender,
+            pain_severity: b.pain_severity,
+            pain_time: b.pain_time,
+            tooth_location: b.tooth_location,
+            is_pregnant: b.is_pregnant,
+            previous_treatment: b.previous_treatment,
+            medicines: b.medicines,
+            chronic_diseases: b.chronic_diseases,
+            notes: b.notes
+        }, imageVec);
 
-        // جلب اسم المعالجة
-        const Treatment = require('../../models/Treatment');
-        let treatmentName = null;
-        if (result.case_type && result.case_type !== 'unknown') {
-            const treatment = await Treatment.findById(result.case_type);
-            if (treatment) treatmentName = treatment.case_type;
-        }
+        // أسماء أنواع المعالجة
+        const ids = r.classes.filter((c) => /^[a-f\d]{24}$/i.test(c));
+        const treatments = ids.length ? await Treatment.find({ _id: { $in: ids } }).select('case_type').lean() : [];
+        const nameOf = Object.fromEntries(treatments.map((t) => [String(t._id), t.case_type]));
+
+        const ranked = r.classes
+            .map((c, i) => ({ id: c, name: nameOf[c] || 'غير معروف', p: r.all_probabilities[i] }))
+            .sort((a, b2) => b2.p - a.p);
+
+        const warnings = [];
+        if (r.reliability === 'low') warnings.push('الموديل مدرّب على بيانات قليلة، النتيجة استرشادية فقط');
+        if (req.file && !r.image_used) warnings.push('لم تُستخدم الصورة لأن الموديل مدرّب بدون صور');
 
         res.status(200).json({
             status: 'success',
             message: 'تم التنبؤ بنوع المعالجة بنجاح',
             data: {
-                case_type_id: result.case_type,
-                case_type_name: treatmentName || 'غير معروف',
-                probability: (result.probability * 100).toFixed(2) + '%',
-                image_used: imageFeatures !== null,
-                all_probabilities: result.all_probabilities.map(p => (p * 100).toFixed(2) + '%')
+                case_type_id: r.case_type,
+                case_type_name: nameOf[r.case_type] || 'غير معروف',
+                probability: (r.probability * 100).toFixed(2) + '%',
+                image_used: r.image_used,
+                all_probabilities: r.all_probabilities.map((p) => (p * 100).toFixed(2) + '%'),
+                top: ranked.slice(0, 3).map((x) => ({
+                    case_type_id: x.id,
+                    case_type_name: x.name,
+                    probability: (x.p * 100).toFixed(2) + '%'
+                })),
+                reliability: r.reliability,
+                warnings,
+                model_version: r.model_version
             }
         });
-
     } catch (error) {
         console.error('❌ Prediction error:', error.message);
-        
-        // حذف الملف المؤقت في حالة الخطأ
-        if (req.file && fs.existsSync(req.file.path)) {
-            fs.unlinkSync(req.file.path);
-        }
-        
-        res.status(500).json({
-            status: 'error',
-            message: 'حدث خطأ أثناء التنبؤ: ' + error.message
-        });
+        res.status(500).json({ status: 'error', message: 'حدث خطأ أثناء التنبؤ' });
     }
-});
+}
 
-// ============================================================
-// 📊 تصدير البيانات (Admin only)
-// ============================================================
+// الاسمان القديمان يبقيان للتوافق مع التطبيق (الصورة اختيارية في الاثنين)
+router.post('/predict', verifyToken, uploadOptionalImage, predictHandler);
+router.post('/predict-with-image', verifyToken, uploadOptionalImage, predictHandler);
 
-router.post('/export', verifyToken, async (req, res) => {
-    try {
-        if (!req.user.isAdmin) {
-            return res.status(403).json({
-                status: 'error',
-                message: 'غير مصرح بالوصول'
-            });
-        }
-
-        const result = await TreatmentDataService.exportFromMongoDB();
-
-        if (!result.success) {
-            return res.status(500).json({
-                status: 'error',
-                message: result.error || 'فشل تصدير البيانات'
-            });
-        }
-
-        res.status(200).json({
-            status: 'success',
-            message: 'تم تصدير بيانات المعالجات بنجاح',
-            data: { totalRecords: result.totalRecords }
-        });
-
-    } catch (error) {
-        res.status(500).json({
-            status: 'error',
-            message: error.message
-        });
-    }
-});
-
-// ============================================================
-// 📊 جلب معلومات النموذج
-// ============================================================
-
-router.get('/info', verifyToken, async (req, res) => {
-    try {
-        const fs = require('fs');
-        const path = require('path');
-        const modelPath = path.join(__dirname, '../models/brain_model.json');
-
-        let info = {
-            isTrained: fs.existsSync(modelPath),
-            features: ['age', 'gender', 'pain_severity', 'pain_time', 'tooth_location',
-                'is_pregnant', 'previous_treatment', 'takes_medication', 'medication_type'],
-            modelType: 'Brain.js Neural Network'
-        };
-
-        if (fs.existsSync(modelPath)) {
-            const data = JSON.parse(fs.readFileSync(modelPath, 'utf8'));
-            info = { ...info, classes: data.numClasses, trainedAt: data.trainedAt };
-        }
-
-        res.status(200).json({
-            status: 'success',
-            data: info
-        });
-
-    } catch (error) {
-        res.status(500).json({
-            status: 'error',
-            message: error.message
-        });
-    }
+router.get('/info', verifyToken, (req, res) => {
+    const meta = BrainService.getActiveMeta();
+    res.status(200).json({
+        status: 'success',
+        data: meta
+            ? {
+                isTrained: true,
+                modelType: 'Brain.js Neural Network',
+                version: meta.id,
+                trainedAt: meta.trainedAt,
+                classes: meta.classes.length,
+                accuracy: meta.accuracy,
+                balancedAccuracy: meta.balancedAccuracy,
+                samples: meta.samples,
+                imageMode: meta.imageMode,
+                reliability: meta.reliability
+            }
+            : { isTrained: false, modelType: 'Brain.js Neural Network' }
+    });
 });
 
 module.exports = router;

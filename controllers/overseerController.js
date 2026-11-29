@@ -166,8 +166,8 @@ module.exports.rejectRequest = asyncHandler(async (req, res) => {
         Requestion: request.Requestion,
         student: request.student,
         case_type: request.case_type,
-        note,
-        rejectedAt: Date.now()
+        note: note.trim(),
+        rejected_At: new Date()
     });
 
     await InProcess_request.findByIdAndDelete(requestId);

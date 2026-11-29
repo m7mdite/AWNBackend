@@ -1,76 +1,48 @@
-
 // ml/services/trainingMonitor.js
+// تدريب تلقائي دوري: كل ساعة نفحص عدد السجلات الجديدة، وإذا وصلت 10 نشغّل تدريباً بالخلفية.
+// (قبل: كان الفحص يُنفَّذ مع كل طلب HTTP وقبل التحقق من التوكن).
 const DataService = require('./dataService');
 const MLService = require('./mlService');
-const fs = require('fs');
-const path = require('path');
+
+const MIN_NEW_RECORDS = 10;
+const CHECK_EVERY_MS = 60 * 60 * 1000;
 
 class TrainingMonitor {
     constructor() {
-        this.isTraining = false;
-        this.lastTrainingTime = null;
-        this.monitorLogPath = path.join(__dirname, '../logs/training_monitor.log');
-        this.statsPath = path.join(__dirname, '../data/metadata/training_stats.json');
+        this.timer = null;
     }
 
-    log(message) {
-        const timestamp = new Date().toISOString();
-        const logMessage = `[${timestamp}] ${message}\n`;
-        console.log(`🔄 ${message}`);
-
-        const logDir = path.dirname(this.monitorLogPath);
-        if (!fs.existsSync(logDir)) {
-            fs.mkdirSync(logDir, { recursive: true });
-        }
-        fs.appendFileSync(this.monitorLogPath, logMessage);
+    /** عدد السجلات الجديدة منذ آخر تدريب (للعرض بلوحة الأدمن). */
+    async newRecordsSinceTraining() {
+        const meta = MLService.getActiveMeta();
+        const total = await DataService.getTotalRecordsCount();
+        return { total, since: meta ? Math.max(0, total - (meta.recordsAtTraining || 0)) : total, trained: !!meta };
     }
 
     async checkAndTrain() {
-        if (this.isTraining) {
-            this.log('⚠️ Training already in progress, skipping...');
-            return { success: false, message: 'Training already in progress' };
-        }
-
+        // require متأخر لتجنب الاعتماد الدائري
+        const jobManager = require('../jobs/jobManager');
         try {
-            // ✅ التحقق من وجود 10 حالات جديدة
-            const shouldRetrain = await DataService.checkBatchSize();
-
-            if (!shouldRetrain) {
-                this.log('✅ No new data (less than 10 records). Skipping retraining.');
-                return { success: true, message: 'No new data', trained: false };
-            }
-
-            this.log('📊 New data detected (10+ new records). Starting retraining...');
-
-            this.isTraining = true;
-            const result = await MLService.fullTrain();
-            this.isTraining = false;
-
-            if (result.success) {
-                this.lastTrainingTime = new Date();
-                this.log(`✅ Retraining completed successfully!`);
-                this.log(`   📊 Records: ${result.totalRecords}`);
-                this.log(`   📈 Best K: ${result.bestK}`);
-                this.log(`   🎯 Accuracy: ${(result.accuracy * 100).toFixed(2)}%`);
-            } else {
-                this.log(`❌ Retraining failed: ${result.error}`);
-            }
-
-            return { ...result, trained: true };
-
-        } catch (error) {
-            this.isTraining = false;
-            this.log(`❌ Retraining error: ${error.message}`);
-            return { success: false, error: error.message, trained: false };
+            const { since, trained } = await this.newRecordsSinceTraining();
+            if (trained && since < MIN_NEW_RECORDS) return { started: false, reason: 'no_new_data' };
+            if (!trained && since < MIN_NEW_RECORDS) return { started: false, reason: 'not_enough_data' };
+            await jobManager.start('acceptance', { userId: null, auto: true });
+            return { started: true };
+        } catch (err) {
+            // مثلاً: يوجد تدريب شغّال أصلاً
+            return { started: false, reason: err.message };
         }
     }
 
+    startScheduler() {
+        if (this.timer || process.env.ML_AUTO_TRAIN === 'false') return;
+        this.timer = setInterval(() => this.checkAndTrain().catch(() => {}), CHECK_EVERY_MS);
+        this.timer.unref();
+    }
+
     getStatus() {
-        return {
-            isTraining: this.isTraining,
-            lastTrainingTime: this.lastTrainingTime,
-            isModelTrained: MLService.isTrained
-        };
+        const jobManager = require('../jobs/jobManager');
+        return { isTraining: jobManager.isRunning('acceptance'), isModelTrained: MLService.isTrained };
     }
 }
 

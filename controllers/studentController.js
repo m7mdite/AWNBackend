@@ -123,7 +123,8 @@ module.exports.showAllRequests = asyncHandler(async (req, res) => {
                 model: 'Patient_profile',
                 foreignField: 'user',
                 localField: 'user',
-                select: '-_id first_name father_name last_name'
+                // user = معرّف المريض (يلزم الأدمن لفتح ملفه الشخصي)
+                select: '-_id user first_name father_name last_name'
             });
         message = 'هذه هي جميع الطلبات الخاصة بالمرضى'
     }
@@ -134,7 +135,17 @@ module.exports.showAllRequests = asyncHandler(async (req, res) => {
     }
     console.log(requests)
     const formattedRequests = requests.map((item) => {
-        return formatRequestResponse(req, item)
+        const formatted = formatRequestResponse(req, item);
+        // اسم المريض يظهر للأدمن فقط (الطالب لا يرى هوية المريض قبل قبول الحالة)
+        if (isAdmin && item.user && item.user.first_name !== undefined) {
+            formatted.patient = {
+                user: item.user.user ? String(item.user.user) : null,
+                first_name: item.user.first_name,
+                father_name: item.user.father_name,
+                last_name: item.user.last_name
+            };
+        }
+        return formatted;
     })
 
     res.status(200).json({

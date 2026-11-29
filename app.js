@@ -11,11 +11,24 @@ dotenv.config();
 
 const app = express();
 const server = http.createServer(app);
+// const corsOptions = {
+//   origin: 'http://localhost:8080',
+//   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+//   allowedHeaders: ['Content-Type', 'Authorization'],
+//   credentials: true, // فعّلها إذا كنت ترسل cookies أو credentials
+// };
+// app.use(cors(corsOptions));
 const corsOptions = {
-  origin: 'http://localhost:8080',
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: true, // فعّلها إذا كنت ترسل cookies أو credentials
+  origin: (origin, cb) => {
+    // يسمح بـ localhost وأي IP من الشبكة المحلية
+    if (!origin || /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+):\d+$/.test(origin)) {
+      return cb(null, true);
+    }
+    cb(new Error('Not allowed by CORS'));
+  },
+  methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
+  allowedHeaders: ['Content-Type','Authorization'],
+  credentials: true,
 };
 app.use(cors(corsOptions));
 // لدعم JSON
@@ -50,7 +63,7 @@ app.use('/api/ml', require('./ml/routes/mlRoutes'));
 // تدريب مودل على توقع نوع الحالة 
 app.use('/api/treatment-ml', require('./ml-treatment/routes/treatmentRoutes'));
 
-
+app.use('/api/admin/ml', require('./ml/routes/mlAdminRoutes'));
 
 // خطأ 404 لأي راوتر آخر
 app.use((req, res) => {

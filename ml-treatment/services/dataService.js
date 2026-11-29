@@ -1,242 +1,114 @@
 // ml-treatment/services/dataService.js
+// جلب سجلات تدريب موديل نوع المعالجة من الحالات المنتهية (finished_requests).
 const mongoose = require('mongoose');
 const fs = require('fs');
 const path = require('path');
-const csv = require('csv-parser');
 const { createObjectCsvWriter } = require('csv-writer');
+const ImageService = require('./imageService');
+
+const ROOT = path.join(__dirname, '../../');
 
 class TreatmentDataService {
     constructor() {
         this.textDataPath = path.join(__dirname, '../data/processed/text_features.csv');
-        this.imagePathsPath = path.join(__dirname, '../data/processed/image_paths.json');
         this.metadataPath = path.join(__dirname, '../data/metadata/version.json');
-        this.trainedCountPath = path.join(__dirname, '../data/metadata/trained_count.json');
-        this.configPath = path.join(__dirname, '../config/config.json');
-        this.imagesDir = path.join(__dirname, '../data/processed/images');
     }
 
-    // ============================================================
-    // 📊 تصدير البيانات من MongoDB (بدون more_details)
-    // ============================================================
-
-    async exportFromMongoDB() {
-        try {
-            console.log('⏳ Exporting treatment data from MongoDB...');
-            console.log('='.repeat(50));
-
-            if (mongoose.connection.readyState !== 1) {
-                await mongoose.connect(process.env.MONGO_URI, {
-                    serverSelectionTimeoutMS: 30000,
-                    socketTimeoutMS: 45000,
-                });
-            }
-
-            const db = mongoose.connection.db;
-            const finished = await db.collection('finished_requests').find({}).toArray();
-
-            console.log(`📊 Finished requests: ${finished.length}`);
-
-            if (finished.length === 0) {
-                return { success: false, message: 'No data found' };
-            }
-
-            // ✅ البيانات النصية (بدون more_details)
-            const textData = this.prepareTextData(finished);
-            
-            // ✅ مسارات الصور
-            const imageData = finished.map(item => ({
-                id: item._id.toString(),
-                case_type: item.case_type,
-                imageUrl: item.photo?.url || null
-            })).filter(item => item.imageUrl !== null);
-
-            // ✅ حفظ البيانات النصية
-            await this.saveToCSV(textData, this.textDataPath);
-
-            // ✅ حفظ مسارات الصور
-            if (!fs.existsSync(this.imagesDir)) {
-                fs.mkdirSync(this.imagesDir, { recursive: true });
-            }
-
-            const imagePaths = [];
-            for (const item of imageData) {
-                if (item.imageUrl) {
-                    const sourcePath = path.join(__dirname, '../../', item.imageUrl);
-                    const targetPath = path.join(this.imagesDir, `${item.id}.jpg`);
-                    
-                    if (fs.existsSync(sourcePath)) {
-                        fs.copyFileSync(sourcePath, targetPath);
-                        imagePaths.push({
-                            id: item.id,
-                            case_type: item.case_type,
-                            localPath: targetPath
-                        });
-                    }
-                }
-            }
-
-            fs.writeFileSync(this.imagePathsPath, JSON.stringify(imagePaths, null, 2));
-            console.log(`💾 Saved ${imagePaths.length} images`);
-
-            // ✅ حفظ metadata
-            const metadata = {
-                last_export: new Date().toISOString(),
-                total_records: textData.length,
-                image_count: imagePaths.length,
-                version: Date.now()
-            };
-            
-            const metadataDir = path.dirname(this.metadataPath);
-            if (!fs.existsSync(metadataDir)) {
-                fs.mkdirSync(metadataDir, { recursive: true });
-            }
-            fs.writeFileSync(this.metadataPath, JSON.stringify(metadata, null, 2));
-
-            console.log('✅ Export completed successfully!');
-            return { success: true, totalRecords: textData.length };
-
-        } catch (error) {
-            console.error('❌ Export error:', error.message);
-            return { success: false, error: error.message };
+    async _connect() {
+        if (mongoose.connection.readyState !== 1) {
+            await mongoose.connect(process.env.MONGO_URI, { serverSelectionTimeoutMS: 30000, socketTimeoutMS: 45000 });
         }
+        return mongoose.connection.db;
     }
-
-    // ============================================================
-    // 📝 تجهيز البيانات النصية (بدون more_details)
-    // ============================================================
-
-    prepareTextData(items) {
-        return items.map(item => {
-            // ✅ استخراج البيانات من Requestion
-            const req = item.Requestion || item;
-            
-            return {
-                age: req.age || 25,
-                gender: req.gender || 'male',
-                pain_severity: req.pain_severity || 5,
-                pain_time: req.pain_time || 'all',
-                tooth_location: parseInt(req.tooth_location) || 20,
-                is_pregnant: req.is_pregnant || false,
-                previous_treatment: req.previous_treatment || false,
-                medicines: req.medicines || '',
-                chronic_diseases: req.chronic_diseases || '',
-                notes: req.notes || '',
-                case_type: req.case_type || item.case_type || ''
-            };
-        });
-    }
-
-    // ============================================================
-    // 💾 حفظ البيانات كـ CSV
-    // ============================================================
-
-    async saveToCSV(data, filePath) {
-        const headers = [
-            'age', 'gender', 'pain_severity', 'pain_time', 'tooth_location',
-            'is_pregnant', 'previous_treatment', 'medicines', 'chronic_diseases', 'notes',
-            'case_type'
-        ];
-
-        const dir = path.dirname(filePath);
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
-
-        const csvWriter = createObjectCsvWriter({
-            path: filePath,
-            header: headers.map(h => ({ id: h, title: h }))
-        });
-
-        await csvWriter.writeRecords(data);
-        console.log(`💾 Saved text data to: ${filePath}`);
-        return true;
-    }
-
-    // ============================================================
-    // 📥 قراءة البيانات من CSV
-    // ============================================================
-
-    async loadFromCSV(filePath) {
-        return new Promise((resolve, reject) => {
-            const results = [];
-            fs.createReadStream(filePath)
-                .pipe(csv())
-                .on('data', (data) => results.push(data))
-                .on('end', () => resolve(results))
-                .on('error', (error) => reject(error));
-        });
-    }
-
-    // ============================================================
-    // 📊 الحصول على بيانات التدريب
-    // ============================================================
-
-    async getTrainingData() {
-        try {
-            if (!fs.existsSync(this.textDataPath)) {
-                return null;
-            }
-            const data = await this.loadFromCSV(this.textDataPath);
-            return data;
-        } catch (error) {
-            console.error('Error loading training data:', error.message);
-            return null;
-        }
-    }
-
-    getImagePaths() {
-        try {
-            if (fs.existsSync(this.imagePathsPath)) {
-                return JSON.parse(fs.readFileSync(this.imagePathsPath, 'utf8'));
-            }
-        } catch (error) {
-            console.error('Error loading image paths:', error.message);
-        }
-        return [];
-    }
-
-    // ============================================================
-    // 📊 عدد الحالات
-    // ============================================================
 
     async getTotalRecordsCount() {
         try {
-            if (mongoose.connection.readyState !== 1) {
-                await mongoose.connect(process.env.MONGO_URI);
-            }
-            const db = mongoose.connection.db;
+            const db = await this._connect();
             return await db.collection('finished_requests').countDocuments();
-        } catch (error) {
+        } catch (_) {
             return 0;
         }
     }
 
-    setLastTrainedCount(count) {
-        try {
-            const dir = path.dirname(this.trainedCountPath);
-            if (!fs.existsSync(dir)) {
-                fs.mkdirSync(dir, { recursive: true });
-            }
-            fs.writeFileSync(this.trainedCountPath, JSON.stringify({
-                count,
-                updatedAt: new Date().toISOString()
-            }, null, 2));
-            console.log(`✅ Treatment trained count set to: ${count}`);
-        } catch (error) {
-            console.error('Error saving trained count:', error.message);
-        }
+    /** ملخص البيانات المتاحة: عدد الحالات المنتهية لكل نوع معالجة (label = معرّف النوع). */
+    async summary() {
+        const db = await this._connect();
+        const rows = await db.collection('finished_requests')
+            .aggregate([{ $group: { _id: '$case_type', count: { $sum: 1 } } }]).toArray();
+        const classes = rows.filter((r) => r._id).map((r) => ({ label: String(r._id), count: r.count }));
+        return { total: classes.reduce((a, c) => a + c.count, 0), classes };
     }
 
-    getLastTrainedCount() {
-        try {
-            if (fs.existsSync(this.trainedCountPath)) {
-                const data = JSON.parse(fs.readFileSync(this.trainedCountPath, 'utf8'));
-                return data.count || 0;
-            }
-        } catch (error) {
-            console.error('Error reading trained count:', error.message);
+    _toFeatures(item) {
+        const req = item.Requestion || item;
+        return {
+            age: req.age,
+            gender: req.gender,
+            pain_severity: req.pain_severity,
+            pain_time: req.pain_time,
+            tooth_location: req.tooth_location,
+            is_pregnant: req.is_pregnant,
+            previous_treatment: req.previous_treatment,
+            medicines: req.medicines,
+            chronic_diseases: req.chronic_diseases,
+            notes: req.notes
+        };
+    }
+
+    // صورة السن قبل المعالجة: الأحدث photos.before ثم صورة المريض الأصلية
+    _imagePath(item) {
+        const candidates = [item.photos?.before?.url, item.Requestion?.photo?.url].filter(Boolean);
+        for (const url of candidates) {
+            const p = path.join(ROOT, String(url).replace(/^\/+/, ''));
+            if (fs.existsSync(p)) return p;
         }
-        return 0;
+        return null;
+    }
+
+    /** [{ features, label: معرّف نوع المعالجة, image: number[]|null }] */
+    async loadRecords({ withImages = false } = {}) {
+        const db = await this._connect();
+        const finished = await db.collection('finished_requests').find({}).toArray();
+        const out = [];
+        for (const item of finished) {
+            let image = null;
+            if (withImages) {
+                const p = this._imagePath(item);
+                if (p) {
+                    try { image = await ImageService.fromFile(p); } catch (_) { image = null; }
+                }
+            }
+            out.push({ features: this._toFeatures(item), label: item.case_type ? String(item.case_type) : '', image });
+        }
+        return out;
+    }
+
+    /** نسخة CSV مقروءة للتوثيق (التدريب لا يعتمد عليها). */
+    async exportFromMongoDB() {
+        try {
+            const records = await this.loadRecords({ withImages: false });
+            if (!records.length) return { success: false, message: 'No data found', error: 'لا توجد حالات منتهية' };
+
+            const headers = ['age', 'gender', 'pain_severity', 'pain_time', 'tooth_location', 'is_pregnant',
+                'previous_treatment', 'medicines', 'chronic_diseases', 'notes', 'case_type'];
+            fs.mkdirSync(path.dirname(this.textDataPath), { recursive: true });
+            await createObjectCsvWriter({ path: this.textDataPath, header: headers.map((h) => ({ id: h, title: h })) })
+                .writeRecords(records.map((r) => ({ ...r.features, case_type: r.label })));
+
+            const byClass = {};
+            records.forEach((r) => { byClass[r.label] = (byClass[r.label] || 0) + 1; });
+            fs.mkdirSync(path.dirname(this.metadataPath), { recursive: true });
+            fs.writeFileSync(this.metadataPath, JSON.stringify({
+                last_export: new Date().toISOString(),
+                total_records: records.length,
+                classes: byClass,
+                version: Date.now()
+            }, null, 2));
+
+            return { success: true, totalRecords: records.length };
+        } catch (err) {
+            return { success: false, error: err.message };
+        }
     }
 }
 
