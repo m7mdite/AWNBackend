@@ -28,14 +28,15 @@ module.exports.getAllVerifyRequests = asyncHandler(async (req, res) => {
         .populate('student_profile', 'user first_name father_name last_name university_number profile_photo')
         .sort('-createdAt');
 
-        requests.map((req)=>{
-            if(req.document){
-                req.document=formateImageUrl(req.document)
-            }
-            if(req.student_profile.profile_photo?.url){
-                console.log(` ther  is here `)
-            req.student_profile.profile_photo.url=formateImageUrl(req.student_profile.profile_photo.url)}
-        })
+    requests.map((req) => {
+        if (req.document) {
+            req.document = formateImageUrl(req.document)
+        }
+        if (req.student_profile.profile_photo?.url) {
+            console.log(` ther  is here `)
+            req.student_profile.profile_photo.url = formateImageUrl(req.student_profile.profile_photo.url)
+        }
+    })
 
     res.status(200).json({
         status: 'success',
@@ -74,15 +75,26 @@ module.exports.verifyAccountAccept = asyncHandler(async (req, res) => {
         });
     }
 
-    const { first_name, father_name, last_name, university_number } = req.body;
-    
+    const { first_name, father_name, last_name, university_number, category } = req.body;
     if (first_name) student.first_name = first_name;
     if (father_name) student.father_name = father_name;
     if (last_name) student.last_name = last_name;
     if (university_number) student.university_number = university_number;
-    
+
+    // الأدمن يحدد فئة الطالب وقت التوثيق (إجباري إذا ما عنده فئة)
+    if (category !== undefined && category !== null && category !== '') {
+        if (!/^[a-f\d]{24}$/i.test(String(category)) || !(await Category.findById(category))) {
+            return res.status(400).json({ status: 'error', message: 'الفئة المحددة غير موجودة' });
+        }
+        student.category = category;
+    }
+    if (!student.category) {
+        return res.status(400).json({ status: 'error', message: 'يرجى تحديد فئة الطالب قبل التوثيق' });
+    }
+
     student.is_verified = true;
     await student.save();
+
 
     if (request.document) {
         const imagePath = path.join(__dirname, '..', request.document);
@@ -133,7 +145,7 @@ module.exports.verifyAccountReject = asyncHandler(async (req, res) => {
     if (!reject_reason) {
         return res.status(400).json({
             status: 'error',
-            message:`يرجى تقديم سبب الرفض في حقل "reject_reason"`
+            message: `يرجى تقديم سبب الرفض في حقل "reject_reason"`
         });
     }
 
@@ -179,10 +191,11 @@ module.exports.getAllStudents = asyncHandler(async (req, res) => {
     }
 
     const students = await StudentProfile.find().populate(`category`);
-students.map((student)=>{
-    if(student.profile_photo?.url){
-    student.profile_photo.url=formateImageUrl(student.profile_photo.url)}
-})
+    students.map((student) => {
+        if (student.profile_photo?.url) {
+            student.profile_photo.url = formateImageUrl(student.profile_photo.url)
+        }
+    })
     res.status(200).json({
         status: 'success',
         count: students.length,

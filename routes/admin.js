@@ -9,6 +9,7 @@ const { adminUpdateInProcess } = require('../controllers/adminControllers/reques
 const { notifyAll } = require('../controllers/adminControllers/notifyController');
 const { getStats } = require('../controllers/adminControllers/statsController');
 const { moderateUser, getModerationInfo, listAdminActions } = require('../controllers/adminControllers/moderationController');
+const { listCategoryRequests, approveCategoryRequest, rejectCategoryRequest } = require('../controllers/categoryRequestController');
 const router=express.Router();
 
 // قراءة بيانات مرجعية يحتاجها المرضى والطلاب والمشرفون (قوائم العلاجات والتصنيفات والمقررات والجدول):
@@ -56,6 +57,12 @@ router.post('/notify',notifyAll)
 
 // stats (إحصاءات لوحة الأدمن)
 router.get('/stats',getStats)
+
+// طلبات تغيير الفئة
+router.get('/category-requests',listCategoryRequests)
+router.put('/category-requests/:id/approve',approveCategoryRequest)
+router.put('/category-requests/:id/reject',rejectCategoryRequest)  
+
 // moderation (حظر/إيقاف/تحذير) وسجل الإجراءات
 router.get('/users/:id/moderation',getModerationInfo)
 router.put('/users/:id/moderation',moderateUser)

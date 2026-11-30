@@ -210,7 +210,7 @@ module.exports.getAllProfiles = asyncHandler(async (req, res) => {
 module.exports.updateUserProfile = asyncHandler(async (req, res) => {
     const userId = req.user.id;
     const userRole = req.user.role;
-    const { first_name, last_name, father_name, university_number, bio, category,phone_number } = req.body;
+    const { first_name, last_name, father_name, university_number, bio, phone_number } = req.body;
 
     const profile = await getUserProfile(userId, userRole);
     if (!profile) {
@@ -225,7 +225,6 @@ module.exports.updateUserProfile = asyncHandler(async (req, res) => {
     if (last_name) profile.last_name = last_name;
     if (university_number) profile.university_number = university_number;
     if (bio) profile.bio = bio;
-    if (category) profile.category = category;
     if(phone_number)profile.phone_number=phone_number
 
     await profile.save();
