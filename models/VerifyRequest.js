@@ -16,6 +16,8 @@ const verify_request_schema=mongoose.Schema({
         required: true
     },
 }, { timestamps: true })
+verify_request_schema.index({ student_profile: 1 }, { unique: true });
+
 const Verify_request = mongoose.model('Verify_request', verify_request_schema);
 
 const validateVerifyRequest=(data)=>{

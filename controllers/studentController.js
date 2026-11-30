@@ -31,19 +31,47 @@ module.exports.addVerifyRequest = asyncHandler(async (req, res) => {
         });
     }
 
+    const discardUpload = () => {
+        if (req.file) require('fs').unlink(req.file.path, () => {});
+    };
+
+    if (!req.file) {
+        return res.status(400).json({ status: 'error', message: 'يرجى إرفاق صورة البطاقة الجامعية' });
+    }
+    if (studentProfile.is_verified) {
+        discardUpload();
+        return res.status(400).json({ status: 'error', message: 'حسابك موثّق بالفعل' });
+    }
+
     const existingRequest = await Verify_request.findOne({ student_profile: studentProfile.id });
     if (existingRequest) {
-        return res.status(400).json({
+        discardUpload();
+        return res.status(409).json({
             status: 'error',
-            message: 'لديك طلب توثيق قيد المراجعة بالفعل'
+            message: 'لديك طلب توثيق قيد المراجعة بالفعل، بانتظار موافقة الأدمن'
         });
     }
 
-    const request = await Verify_request.create({
-        user: studentProfile.user,
-        student_profile: studentProfile._id,
-        document: `images/verify_requests/${req.file.filename}`
-    });
+    let request;
+    try {
+        request = await Verify_request.create({
+            user: studentProfile.user,
+            student_profile: studentProfile._id,
+            document: `images/verify_requests/${req.file.filename}`
+        });
+    } catch (err) {
+        discardUpload();
+        // ضغطتين متزامنتين: الفهرس الفريد بقاعدة البيانات هو الحَكَم
+        if (err.code === 11000) {
+            return res.status(409).json({
+                status: 'error',
+                message: 'لديك طلب توثيق قيد المراجعة بالفعل، بانتظار موافقة الأدمن'
+            });
+        }
+        throw err;
+    }
+
+
 
     res.status(201).json({
         status: 'success',
