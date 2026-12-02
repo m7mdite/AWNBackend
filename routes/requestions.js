@@ -6,6 +6,7 @@ const { uploadCasePhoto } = require('../controllers/casePhotoController');
 const { setAppointment, respondToAppointmentChange } = require('../controllers/appointmentController');
 const { getCourseOverseers, acceptRequest, showAllRequests, reassignOverseer,} = require('../controllers/studentController');
 const {  getProcessingRequests, getFinishedRequests, getRejectedRequests } = require('../controllers/RequestController');
+const { lookupStudent } = require('../controllers/studentLookupController');
 const router=express.Router();
 //add request
 router.post('/',verifyToken,uploadRequestPhoto.single('photo'),createTreatmentRequest);
@@ -21,6 +22,8 @@ router.get('/processing',verifyToken,getProcessingRequests);
 router.get('/finished',verifyToken,getFinishedRequests);
 // student rejected request
 router.get('/rejected',verifyToken,getRejectedRequests);
+
+router.get('/student-lookup/:number',verifyToken,lookupStudent)
 
 
 

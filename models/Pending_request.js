@@ -89,7 +89,7 @@ const validateTreatmentRequest = (data) => {
     medicines: Joi.string().max(50),
     previous_treatment: Joi.boolean().required(),
     allow_portfolio: Joi.boolean().optional(),
-
+    target_student_number: Joi.string().allow('').optional(),
     caseImageUrl: Joi.string().uri().optional(),
     case_type: Joi.string().max(100).required(),
 

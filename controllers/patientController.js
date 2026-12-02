@@ -2,7 +2,9 @@ const asyncHandler = require('express-async-handler');
 const { Pending_request, validateTreatmentRequest } = require('../models/Pending_request');
 const Treatment = require('../models/Treatment');
 const { formatRequestResponse } = require('../utils/formatedRequests');
-
+const fs = require('fs');
+const { notifyUser } = require('../utils/notifyUser');
+const { checkStudentEligibility, createDirectCase } = require('../utils/directAssign');
 // ============================================================
 // 📦 HELPER FUNCTIONS (دوال مساعدة)
 // ============================================================
@@ -76,6 +78,48 @@ exports.createTreatmentRequest = asyncHandler(async (req, res) => {
         publicId: null,
         url: `images/requests/${req.file.filename}`
     } : null;
+
+        const targetNumber = typeof req.body.target_student_number === 'string'
+        ? req.body.target_student_number.trim()
+        : '';
+
+    if (targetNumber) {
+        const check = await checkStudentEligibility(targetNumber, treatment);
+
+        if (!check.ok) {
+            if (req.file) fs.unlink(req.file.path, () => {});
+            return res.status(409).json({
+                status: 'error',
+                code: 'TARGET_STUDENT_REJECTED',
+                message: check.reason
+            });
+        }
+
+        const inProcess = await createDirectCase({
+            patientId: req.user.id,
+            student: check.student,
+            treatment,
+            body: req.body,
+            photo: photoData
+        });
+
+        notifyUser(
+            check.student.user,
+            'حالة جديدة بانتظارك',
+            `اختارك مريض لاستلام حالته (${treatment.case_type}). اختر مشرفاً للحالة من تفاصيلها.`
+        );
+
+        const studentName = [check.student.first_name, check.student.father_name, check.student.last_name]
+            .filter(Boolean)
+            .join(' ');
+
+        return res.status(201).json({
+            status: 'success',
+            direct_assigned: true,
+            message: `تم إسناد حالتك إلى الطالب ${studentName} وتحويلها إلى قيد المعالجة، وتم إشعاره لاختيار المشرف`,
+            data: { _id: inProcess._id }
+        });
+    }
 
     const request = await Pending_request.create({
         ...req.body,

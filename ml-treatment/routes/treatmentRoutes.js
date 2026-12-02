@@ -9,11 +9,17 @@ const ImageService = require('../services/imageService');
 const Treatment = require('../../models/Treatment');
 
 // الصورة تُعالج بالذاكرة (بدون ملفات مؤقتة على القرص)، صور فقط، حد 5 ميجا
+const path = require('path');
+
+const ALLOWED_EXT = ['.jpg', '.jpeg', '.png', '.webp'];
+
 const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024 },
     fileFilter: (req, file, cb) => {
-        if (/^image\/(jpeg|png|webp)$/.test(file.mimetype || '')) cb(null, true);
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const mimeOk = /^image\/(jpe?g|png|webp)$/.test(file.mimetype || '');
+        if (mimeOk || ALLOWED_EXT.includes(ext)) cb(null, true);
         else cb(new Error('INVALID_IMAGE_TYPE'), false);
     }
 });
@@ -21,13 +27,15 @@ const upload = multer({
 const uploadOptionalImage = (req, res, next) => {
     upload.single('image')(req, res, (err) => {
         if (!err) return next();
-        return res.status(400).json({
-            status: 'error',
-            message: err.code === 'LIMIT_FILE_SIZE' ? 'حجم الصورة يتجاوز 5 ميجا' : 'نوع الملف غير مدعوم، المسموح: jpg, png, webp'
-        });
+        console.error('upload error:', err.code || err.message);
+
+        let message = 'نوع الملف غير مدعوم، المسموح: jpg, png, webp';
+        if (err.code === 'LIMIT_FILE_SIZE') message = 'حجم الصورة يتجاوز 5 ميجا';
+        else if (err.code === 'LIMIT_UNEXPECTED_FILE') message = 'اسم حقل الصورة غير صحيح';
+
+        return res.status(400).json({ status: 'error', message });
     });
 };
-
 async function predictHandler(req, res) {
     try {
         const b = req.body || {};

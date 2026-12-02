@@ -33,7 +33,7 @@ const formatComment = async (comment, reqUserId) => {
                 _id: commentObj._id,
                 content: commentObj.content,
                 is_for_me: false,
-                likes_count: commentObj.likes_count || 0,
+                likes_count: commentObj.count_likes || 0,
                 created_at: commentObj.createdAt,
                 user: {
                     _id: null,
@@ -53,7 +53,7 @@ const formatComment = async (comment, reqUserId) => {
                 _id: commentObj._id,
                 content: commentObj.content,
                 is_for_me: isForMe,
-                likes_count: commentObj.likes_count || 0,
+                likes_count: commentObj.count_likes || 0,
                 created_at: commentObj.createdAt,
                 user: {
                     _id: commentObj.user,
@@ -80,7 +80,7 @@ const formatComment = async (comment, reqUserId) => {
             _id: commentObj._id,
             content: commentObj.content,
             is_for_me: isForMe,
-            likes_count: commentObj.likes_count || 0,
+            likes_count: commentObj.count_likes || 0,
             created_at: commentObj.createdAt,
             user: {
                 _id: commentObj.user,
@@ -96,7 +96,7 @@ const formatComment = async (comment, reqUserId) => {
             _id: comment._id,
             content: comment.content,
             is_for_me: false,
-            likes_count: comment.likes_count || 0,
+            likes_count: comment.count_likes || 0,
             created_at: comment.createdAt,
             user: {
                 _id: null,
